@@ -9,12 +9,19 @@ const list = (properties: Record<string, any>) => ({
 
 async function ask(parts: any[], schema: any) {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const res = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents: parts,
-    config: { responseMimeType: "application/json", responseSchema: schema },
-  });
-  return JSON.parse(res.text ?? "[]");
+  const run = async (model: string) => {
+    const res = await ai.models.generateContent({
+      model,
+      contents: parts,
+      config: { responseMimeType: "application/json", responseSchema: schema },
+    });
+    return JSON.parse(res.text ?? "[]");
+  };
+  try {
+    return await run("gemini-3.8-flash");
+  } catch {
+    return await run("gemini-3.5-flash-lite");
+  }
 }
 
 async function lookup({ name, grams }: { name: string; grams: number }) {
@@ -49,7 +56,7 @@ export async function POST(req: Request) {
 
     if (day) {
       const ideas = await ask(
-        [{ text: `Daily calorie goal: ${day.goal}. Eaten today: ${JSON.stringify(day.eaten)}. Suggest 3 balanced options for what to eat next, with a short reason and approximate calories. If the goal is reached, suggest light, nourishing options and never advise skipping meals.` }],
+        [{ text: `Daily calorie goal: ${day.goal}. Eaten today: ${JSON.stringify(day.eaten)}. Suggest 3 balanced options to eat next, with a short reason and approximate calories. Never advise skipping meals.` }],
         list({ meal: str, reason: str, calories: num })
       );
       return Response.json({ ideas });
@@ -58,12 +65,13 @@ export async function POST(req: Request) {
     const rule = "Return each food with a simple English name for a USDA search (include raw or cooked) and its total weight in grams. Return an empty list if there is no food.";
     const parts = image
       ? [{ inlineData: { mimeType: "image/jpeg", data: image } }, { text: rule }]
-      : [{ text: `${rule}\nIngredients typed by the user: ${String(text).slice(0, 500)}` }];
+      : [{ text: `${rule}\nIngredients: ${String(text).slice(0, 500)}` }];
 
     const found = await ask(parts, list({ name: str, grams: num }));
     return Response.json({ items: await Promise.all(found.map(lookup)) });
   } catch (e) {
     console.error(e);
-    return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+    const message = e instanceof Error ? e.message.slice(0, 300) : "Unknown error";
+    return Response.json({ error: message }, { status: 500 });
   }
 }
